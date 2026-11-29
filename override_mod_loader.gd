@@ -53,7 +53,7 @@ func _init() -> void:
 		just_patched_mod_loader = true
 		config.set_value(SETTING, SETTING_PATCHED, true)
 		config.set_value(SETTING, SETTING_MOD_LOADER_CLASS_NAMES, extract_classes(mod_loader_path))
-		config.set_value(SETTING, SETTING_PATCHED_ZIP, patch_zip(game_dir, mod_loader_path, config.get_value(SETTING, SETTING_MOD_LOADER_CLASS_NAMES)))
+		config.set_value(SETTING, SETTING_PATCHED_ZIP, patch_zip(game_dir, mod_loader_path, config.get_value(SETTING, SETTING_MOD_LOADER_CLASS_NAMES), true))
 		config.save(CONFIG_PATH)
 
 	var class_name_strs = config.get_value(SETTING, SETTING_MOD_LOADER_CLASS_NAMES)
@@ -92,7 +92,7 @@ func extract_classes(zip_path : String) -> Dictionary[String, String]:
 	return collect_class_name_strs(reader)
 
 
-func patch_zip(root_dir : String, zip_path : String, class_name_strs : Dictionary[String, String]):
+func patch_zip(root_dir : String, zip_path : String, class_name_strs : Dictionary[String, String], is_mod_loader : bool = false):
 	var reader = ZIPReader.new()
 	var reader_res = reader.open(zip_path)
 	if reader_res != OK:
@@ -126,7 +126,7 @@ func patch_zip(root_dir : String, zip_path : String, class_name_strs : Dictionar
 			var const_dependencies = ""
 			if gdscript_const_dependencies.has(file_path):
 				const_dependencies = gdscript_const_dependencies.get(file_path)
-			var patched = patch_file(file, const_dependencies)
+			var patched = patch_file(file, const_dependencies, is_mod_loader)
 			writer.write_file(patched)
 			writer.close_file()
 		elif is_needed_file(file_path):
@@ -149,10 +149,10 @@ func collect_class_name_strs(reader : ZIPReader):
 
 		var file = reader.read_file(file_path)
 
-		if not has_class_name_str(file):
+		if not has_reg_str(file, CLASS_NAME_REGEX):
 			continue
 
-		class_name_strs.set(get_class_name_str(file), file_path)
+		class_name_strs.set(get_reg_str(file, CLASS_NAME_REGEX), file_path)
 	return class_name_strs
 
 func collect_const_dependencies(reader: ZIPReader, class_name_strs : Dictionary[String, String]):
@@ -181,33 +181,16 @@ func collect_const_dependencies(reader: ZIPReader, class_name_strs : Dictionary[
 	
 	return gdscript_const_dependencies
 
-func patch_file(file : PackedByteArray, const_dependencies : String) -> PackedByteArray:
-	var unclassed_file = file
-	if has_class_name_str(file):
-		unclassed_file = remove_class_name_str(file)
-	var patched = insert_after(unclassed_file, const_dependencies, EXTENDS_REGEX)
-	return patched
-
-func remove_class_name_str(file: PackedByteArray) -> PackedByteArray:
-	return encode_utf8(reg_sub(decode_utf8(file), "", CLASS_NAME_REGEX))
+func patch_file(file : PackedByteArray, const_dependencies : String, is_mod_loader : bool) -> PackedByteArray:
+	if is_mod_loader and has_reg_str(file, CLASS_NAME_REGEX):
+		return insert_after(remove_reg_str(file, CLASS_NAME_REGEX), const_dependencies, EXTENDS_REGEX)
+	return insert_after(file, const_dependencies, EXTENDS_REGEX)
 
 func insert_after(file : PackedByteArray, insert : String, after_reg : String):
-	if has_extends_str(file):
-		var keep = get_extends_str(file) + "\n"
-		return encode_utf8(reg_sub(decode_utf8(file), keep + insert, EXTENDS_REGEX))
+	if has_reg_str(file, after_reg):
+		var keep = get_reg_str(file, after_reg) + "\n"
+		return encode_utf8(reg_sub(decode_utf8(file), keep + insert, after_reg))
 	return encode_utf8(insert + decode_utf8(file))
-
-func has_class_name_str(file : PackedByteArray) -> bool:
-	var result = reg_search(decode_utf8(file), CLASS_NAME_REGEX)
-	if result:
-		return true
-	return false
-
-func get_class_name_str(file : PackedByteArray) -> String:
-	var result = reg_search(decode_utf8(file), CLASS_NAME_REGEX)
-	if result:
-		return result.get_string(1)
-	return ""
 
 func is_using_class_name_str(file : PackedByteArray, class_name_str : String) -> bool:
 	var result = reg_search(decode_utf8(file), CLASS_USE_REGEX(class_name_str))
@@ -215,17 +198,20 @@ func is_using_class_name_str(file : PackedByteArray, class_name_str : String) ->
 		return true
 	return false
 
-func has_extends_str(file : PackedByteArray) -> bool:
-	var result = reg_search(decode_utf8(file), EXTENDS_REGEX)
+func has_reg_str(file : PackedByteArray, reg_str : String) -> bool:
+	var result = reg_search(decode_utf8(file), reg_str)
 	if result:
 		return true
 	return false
 
-func get_extends_str(file : PackedByteArray) -> String:
-	var result = reg_search(decode_utf8(file), EXTENDS_REGEX)
+func get_reg_str(file : PackedByteArray, reg_str : String) -> String:
+	var result = reg_search(decode_utf8(file), reg_str)
 	if result:
 		return result.get_string(1)
 	return ""
+
+func remove_reg_str(file: PackedByteArray, reg_str : String) -> PackedByteArray:
+	return encode_utf8(reg_sub(decode_utf8(file), "", reg_str))
 
 func reg_search(search_str : String, reg_str : String) -> RegExMatch:
 	var regex = RegEx.create_from_string(reg_str)
